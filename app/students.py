@@ -8,7 +8,7 @@ import csv
 import io
 import re
 
-import db
+from . import config, db
 
 COLUMNS = {
     "student_id": {"student_id", "studentid", "id", "talaba_id", "talaba id", "student id"},
@@ -26,7 +26,7 @@ REASONS = {
 }
 
 
-class AccountError(Exception):
+class UserError(Exception):
     pass
 
 
@@ -92,13 +92,13 @@ async def register(tg_id, student_id, full_name) -> str:
         return "pending"
     phone = await get_phone(tg_id)
     if not phone:
-        raise AccountError("Avval Telegram raqamingizni ulashing.")
+        raise UserError("Avval Telegram raqamingizni ulashing.")
     student_id = clean_id(student_id)
     if not student_id:
-        raise AccountError("Talaba ID noto'g'ri. Talabalik guvohnomangizdagi raqamni kiriting.")
+        raise UserError("Talaba ID noto'g'ri. Talabalik guvohnomangizdagi raqamni kiriting.")
     full_name = " ".join(str(full_name or "").split())
     if not 3 <= len(full_name) <= 100:
-        raise AccountError("Ism va familiyangizni to'liq yozing.")
+        raise UserError("Ism va familiyangizni to'liq yozing.")
     if await check(student_id, phone) == "ok" and await _link(student_id, tg_id):
         return "active"
     await db.execute(
@@ -128,19 +128,19 @@ async def pending():
 async def decide(reg_id, approve):
     r = await db.fetch_one("SELECT * FROM registrations WHERE id=? AND status='pending'", (reg_id,))
     if not r:
-        raise AccountError("So'rov topilmadi yoki ko'rib chiqilgan.")
+        raise UserError("So'rov topilmadi yoki ko'rib chiqilgan.")
     if not approve:
         await db.execute("UPDATE registrations SET status='rejected' WHERE id=?", (reg_id,))
         return r
     if await check(r["student_id"], r["phone"]) == "taken":
-        raise AccountError("Bu ID boshqa akkauntga bog'langan. Avval talabalar bazasida uni uzing.")
+        raise UserError("Bu ID boshqa akkauntga bog'langan. Avval talabalar bazasida uni uzing.")
     await db.execute(
         """INSERT INTO students(student_id, full_name, phone, created_at) VALUES (?,?,?,?)
            ON CONFLICT(student_id) DO UPDATE SET phone=excluded.phone""",
         (r["student_id"], r["full_name"], r["phone"], db.now_str()),
     )
     if not await _link(r["student_id"], r["telegram_id"]):
-        raise AccountError("Bog'lab bo'lmadi: foydalanuvchi allaqachon ro'yxatdan o'tgan.")
+        raise UserError("Bog'lab bo'lmadi: foydalanuvchi allaqachon ro'yxatdan o'tgan.")
     return r
 
 
@@ -160,35 +160,42 @@ async def upsert_student(data) -> str:
                faculty=COALESCE(NULLIF(excluded.faculty,''), faculty),
                group_name=COALESCE(NULLIF(excluded.group_name,''), group_name),
                phone=COALESCE(NULLIF(excluded.phone,''), phone)""",
-        (student_id, full_name, str(data.get("faculty") or "").strip()[:100],
+        (student_id, full_name, config.faculty_code(data.get("faculty")) or str(data.get("faculty") or "").strip()[:100],
          str(data.get("group_name") or "").strip()[:50], phone, db.now_str()),
     )
     return "updated" if exists else "added"
 
 
-async def import_csv(content: bytes) -> dict:
+def read_csv(content: bytes, columns: dict, required: tuple):
+    """(qator raqami, {ustun: qiymat}) larni qaytaradi."""
     try:
         text = content.decode("utf-8-sig")
     except UnicodeDecodeError:
         text = content.decode("cp1251", errors="replace")
     if "\0" in text:
-        raise AccountError("Bu CSV fayl emas. Excelda «CSV UTF-8» formatida saqlang.")
+        raise UserError("Bu CSV fayl emas. Excelda «CSV UTF-8» formatida saqlang.")
     first = text.split("\n", 1)[0]
     rows = csv.reader(io.StringIO(text), delimiter=max(",;\t", key=first.count))
     header = [c.strip().lower() for c in next(rows, [])]
     index = {}
-    for field, names in COLUMNS.items():
+    for field, names in columns.items():
         for i, title in enumerate(header):
             if title in names:
                 index[field] = i
                 break
-    if "student_id" not in index or "full_name" not in index:
-        raise AccountError("Birinchi qatorda student_id va full_name ustunlari bo'lishi kerak.")
+    if not all(name in index for name in required):
+        raise UserError("Birinchi qatorda ustun nomlari bo'lishi kerak: " + ", ".join(required))
+    return [
+        (number, {f: row[i].strip() if i < len(row) else "" for f, i in index.items()})
+        for number, row in enumerate(rows, 2)
+        if any(c.strip() for c in row)
+    ]
+
+
+async def import_csv(content: bytes) -> dict:
     result = {"added": 0, "updated": 0, "skipped": 0, "bad_rows": []}
-    for number, row in enumerate(rows, 2):
-        if not any(c.strip() for c in row):
-            continue
-        status = await upsert_student({f: row[i] if i < len(row) else "" for f, i in index.items()})
+    for number, data in read_csv(content, COLUMNS, ("student_id", "full_name")):
+        status = await upsert_student(data)
         result[status] += 1
         if status == "skipped" and len(result["bad_rows"]) < 20:
             result["bad_rows"].append(number)

@@ -119,7 +119,7 @@ button.row:active { background: var(--press); }
 
 .tag { display: inline-flex; align-items: center; gap: 6px; font-size: 14px; font-weight: 600; white-space: nowrap; color: var(--soft); }
 .tag::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: currentColor; }
-.tag.wait { color: var(--amber); } .tag.work { color: var(--accent); } .tag.done { color: var(--green); }
+.tag.late { color: var(--red); } .tag.wait { color: var(--amber); } .tag.work { color: var(--accent); } .tag.done { color: var(--green); }
 
 /* Segmentli tanlagich */
 .seg { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; position: relative; padding: 3px; border-radius: 22px; background: var(--press); margin-bottom: 16px; }
@@ -196,9 +196,42 @@ dialog.closing { animation: sink .2s ease-in forwards !important; } dialog.closi
 @keyframes breathe { to { opacity: .45; } }
 .meter { height: 6px; border-radius: 3px; background: var(--fill); margin-top: 8px; min-width: 6px; }
 
+details.faq summary { font-weight: 600; cursor: pointer; min-height: 28px; }
+details.faq p { margin-top: 8px; }
+.pager { display: flex; align-items: center; justify-content: center; gap: 16px; margin-top: 14px; }
+.signin { min-height: 48px; margin-top: 12px; }
+.row .wide { display: none; }
+#dock:has(.composer) .tabs { display: none; }
+
 #toast { position: fixed; z-index: 9; left: 50%; bottom: calc(var(--dock) + 30px + var(--safe)); width: max-content; max-width: calc(100% - 40px); padding: 12px 20px; border-radius: 24px; background: var(--sheet); font-size: 15px; font-weight: 550; opacity: 0; transform: translate(-50%, 16px) scale(.96); pointer-events: none; transition: opacity .2s, transform .35s var(--spring); }
 #toast.on { opacity: 1; transform: translate(-50%, 0); }
 
 @supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) { .glass, dialog.sheet { background: var(--wall); } }
 @media (prefers-reduced-transparency: reduce) { .glass, dialog.sheet, .pane { background: var(--wall); -webkit-backdrop-filter: none; backdrop-filter: none; } }
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after, ::backdrop { animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; } }
+
+/* Kompyuter paneli: chapda menyu, keng jadvallar, o'ngda ariza oynasi */
+@media (min-width: 960px) {
+  :root { --side: 248px; }
+  #view { max-width: 1180px; margin: 0 0 0 var(--side); padding: 36px 40px 60px; }
+  body:not(:has(.tabs)) #view { margin: 0 auto; max-width: 640px; }
+  body:has(.composer) #view { padding-bottom: 130px; }
+  #dock .tabs, #dock:has(.composer) .tabs { position: fixed; left: 16px; top: 16px; bottom: 16px; width: calc(var(--side) - 24px); height: auto; display: flex; flex-direction: column; gap: 4px; padding: 14px 10px; border-radius: 28px; }
+  .tabs::before { display: none; }
+  .tabs button { flex: none; flex-direction: row; justify-content: flex-start; gap: 12px; min-height: 48px; padding: 0 14px; font-size: 16px; border-radius: 18px; }
+  .tabs button:hover { background: var(--press); }
+  .tabs button[aria-current] { background: var(--field); }
+  #dock .plus { position: fixed; right: 32px; bottom: 32px; }
+  #dock:has(.composer) { left: var(--side); justify-content: flex-start; padding: 0 40px; }
+  .duo.four { grid-template-columns: repeat(4, 1fr); }
+  .columns { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; }
+  .msg { max-width: 60%; }
+  button.row:hover { background: var(--press); }
+  .app-row .main { display: grid; grid-template-columns: 1.1fr 1.1fr 1.6fr 1.5fr; gap: 16px; align-items: center; }
+  .app-row .wide { display: block; min-width: 0; }
+  .app-row .headline { flex-wrap: nowrap; }
+  .stack.gap > .btn { max-width: 360px; }
+  dialog.sheet { inset: 0 0 0 auto; width: 480px; max-height: none; height: calc(100% - 16px); margin: 8px 8px 8px auto; border-radius: 28px; }
+  @keyframes rise { from { transform: translateX(40%); opacity: 0; } }
+  @keyframes sink { to { transform: translateX(30%); opacity: 0; } }
+}

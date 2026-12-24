@@ -1,0 +1,21 @@
+[Unit]
+Description=ATMU Telegram bot
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+User=atmu
+Group=atmu
+WorkingDirectory=/opt/atmu
+ExecStart=/opt/atmu/.venv/bin/python bot.py
+Restart=always
+RestartSec=5
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectHome=true
+ProtectSystem=strict
+ReadWritePaths=/opt/atmu
+
+[Install]
+WantedBy=multi-user.target

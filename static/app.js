@@ -36,6 +36,7 @@ const ICONS = {
   prev: "M15 5l-7 7 7 7",
   send: "M12 19V5M6 11l6-6 6 6",
   shield: "M12 3l7.500 2.800v5.700c0 4.600-3.100 8-7.500 9.500-4.400-1.500-7.500-4.900-7.500-9.500V5.800zM8.800 12l2.300 2.300 4.200-4.500",
+  help: "M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM9.500 9.500a2.500 2.500 0 1 1 3.700 2.200c-.8.4-1.200 1-1.200 1.800v.300M12 16.800v.100",
   clip: "M19 11.500l-7.300 7.300a4.600 4.600 0 0 1-6.500-6.500l7.800-7.800a3 3 0 0 1 4.300 4.300l-7.700 7.700a1.500 1.500 0 0 1-2.100-2.100l7-7",
 };
 function icon(name) {
@@ -50,7 +51,8 @@ function icon(name) {
 }
 
 async function api(path, data) {
-  const opts = { headers: { Authorization: "tma " + (tg?.initData || "") } };
+  // Telegram ichida imzolangan initData, brauzerda esa kirishdan keyingi cookie ishlatiladi
+  const opts = { headers: tg?.initData ? { Authorization: "tma " + tg.initData } : {} };
   if (data !== undefined) {
     opts.method = "POST";
     if (data instanceof FormData) opts.body = data;
@@ -60,7 +62,7 @@ async function api(path, data) {
   try { res = await fetch("api/" + path, opts); }
   catch { throw new Error("Internet aloqasi yo'q. Qaytadan urinib ko'ring."); }
   const json = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(json.error || "Xatolik yuz berdi. Qaytadan urinib ko'ring.");
+  if (!res.ok) throw Object.assign(new Error(json.error || "Xatolik yuz berdi. Qaytadan urinib ko'ring."), { status: res.status });
   return json;
 }
 
@@ -101,7 +103,6 @@ function when(stamp) {
   return `${+d}-${MONTHS[m - 1]}${y === today().slice(0, 4) ? "" : " " + y}, ${time}`;
 }
 const initials = (name) => name.split(/\s+/).slice(0, 2).map((w) => w[0]).join("").toUpperCase();
-const plain = (label) => label.replace(/^[^A-Za-z]+/, "");
 
 // ---------- umumiy qismlar ----------
 const STATUS = { Kutilmoqda: "wait", "Hal qilindi": "done" };
@@ -210,7 +211,7 @@ function closeSheet() {
 }
 
 // ---------- talaba ----------
-const isWork = () => !asStudent && Boolean(me.coordinator || me.staff);
+const isWork = () => !asStudent && Boolean(me.desk || me.staff);
 
 const loadMine = async () => {
   const [apps, tickets] = await Promise.all([api("applications/mine"), api("tickets/mine")]);
@@ -233,6 +234,8 @@ const studentHome = () => load("home", "Salom, " + me.name.split(" ")[0], loadMi
     h("div", { class: "duo" },
       h("button", { class: "pane tile", onclick: pickStaff }, icon("chat"), "Xodimga yozish"),
       h("button", { class: "pane tile", onclick: () => screenContacts(() => go("home")) }, icon("people"), "Kontaktlar")),
+    h("button", { class: "pane row with-face", style: "margin-top:12px", onclick: () => screenFaq(() => go("home")) }, h("span", { class: "face" }, icon("help")),
+      h("div", { class: "main" }, h("div", { class: "title" }, "Ko'p so'raladigan savollar"), h("div", { class: "sub" }, "Ariza yozishdan oldin qarang")), icon("next")),
     tickets.length > 0 && section("Suhbatlar", tickets.length > 3 && link("Hammasi", () => go("tickets"))),
     tickets.length > 0 && ticketRows(tickets.slice(0, 3), "staff", "home"),
   ];
@@ -243,10 +246,15 @@ const studentApps = () => load("mine", "Arizalarim", () => api("applications/min
     h("div", { class: "main" }, h("div", { class: "title" }, a.direction), h("div", { class: "sub num" }, `${a.code}, ${when(a.created_at)}`), tag(a.status)), icon("next"))))
   : empty("doc", "Hali ariza yo'q", "Yuborgan arizalaringiz va ularning holati shu yerda turadi.", button("Ariza topshirish", pickCoordinator))]);
 
+const replyNotes = (replies) => replies.map((r) => h("div", { class: "pane note" },
+  h("div", { class: "headline" }, h("b", null, r.author), h("span", { class: "side soft num" }, when(r.at))), h("p", null, r.text), tag(r.status)));
+
 function appSheet(a) {
+  const box = h("div", { class: "stack" }, h("div", { class: "pane note" }, a.reply || "Koordinator hali javob bermagan. Javob kelganda bot xabar yuboradi."));
   sheet(a.code, h("div", { class: "stack" },
     h("div", { class: "pane note" }, h("b", null, a.direction), h("p", { class: "soft num" }, when(a.created_at)), tag(a.status)),
-    h("div", { class: "pane note" }, a.reply ? "Koordinator javobi: " + plain(a.reply) : "Koordinator hali javob bermagan. Javob kelganda bot xabar yuboradi.")));
+    a.note && h("div", { class: "pane note" }, a.note), a.reply && h("h2", null, "Javoblar"), box));
+  if (a.reply) api("applications/mine/" + a.id).then((d) => d.replies.length && box.replaceChildren(...replyNotes(d.replies))).catch(() => {});
 }
 
 function pickCoordinator() {
@@ -296,9 +304,12 @@ const staffTickets = () => load("staff", "Suhbatlar", () => api("tickets"), (row
   ? ticketRows(rows, "student", "staff")
   : empty("chat", "Hammasi javob topgan", "Talaba yozganda suhbat shu yerda paydo bo'ladi.")]);
 
+const byFaculty = () => [...Object.entries(directory.faculties), ["", "Umumiy"]]
+  .map(([key, name]) => [name, directory.staff.filter((s) => (s.faculty || "") === key)]).filter(([, people]) => people.length);
+
 function pickStaff() {
-  sheet("Kimga yozasiz?", ...Object.entries(directory.faculties).map(([key, name]) => h("section", null, h("h2", null, name),
-    list(directory.staff.filter((s) => s.faculty === key).map((s) => h("button", { class: "row with-face", type: "button", onclick: () => ticketForm(s) },
+  sheet("Kimga yozasiz?", ...byFaculty().map(([name, people]) => h("section", null, h("h2", null, name),
+    list(people.map((s) => h("button", { class: "row with-face", type: "button", onclick: () => ticketForm(s) },
       face(s.name), h("div", { class: "main" }, h("div", { class: "title" }, s.name), h("div", { class: "sub" }, s.position)), icon("next")))))));
 }
 
@@ -342,7 +353,9 @@ async function screenThread(id, from, name) {
     current = screen;
     if (closed) setTab(tab);
     else {
-      dock.replaceChildren(h("form", { class: "composer glass", onsubmit: formSubmit(async (data, form) => {
+      dock.querySelector(".plus")?.remove();
+      dock.querySelector(".composer")?.remove();
+      dock.append(h("form", { class: "composer glass", onsubmit: formSubmit(async (data, form) => {
         await api(`tickets/${id}/messages`, { text: data.get("text") });
         form.reset();
         form.elements.text.style.height = "";
@@ -367,81 +380,107 @@ async function screenThread(id, from, name) {
 
 // ---------- koordinator ----------
 const loadDesk = async () => {
-  const [apps, stats] = await Promise.all([api("applications"), api("stats")]);
-  return { apps, stats };
+  const [apps, stats] = await Promise.all([api("applications?status=wait"), api("stats")]);
+  return { apps: apps.items.slice(0, 5), stats };
 };
 
-const deskHome = () => load("desk", "Bugun", loadDesk, ({ apps, stats }) => {
-  const waiting = apps.items.filter((a) => kind(a.status) === "wait");
-  return [
-    h("button", { class: "pane hero", onclick: () => { filter = 0; go("apps"); } },
-      h("div", { class: "count num" }, String(waiting.length)),
-      h("div", { class: "big" }, waiting.length ? "ariza javob kutmoqda" : "Barcha arizalarga javob berilgan")),
-    waiting.length > 0 && section("Yangi arizalar", waiting.length > 3 && link("Hammasi", () => { filter = 0; go("apps"); })),
-    waiting.length > 0 && appRows(waiting.slice(0, 3), apps.replies),
-    section("Universitet bo'yicha"),
-    h("div", { class: "duo", style: "margin-top:0" }, [["bugun kelgan", stats.today], ["jami ariza", stats.total], ["javob kutmoqda", stats.waiting], ["talaba", stats.students]]
-      .map(([label, n]) => h("div", { class: "pane tile stat" }, h("b", { class: "num" }, String(n)), h("span", { class: "soft" }, label)))),
-    stats.top.length > 0 && section("Eng ko'p murojaat"),
-    stats.top.length > 0 && list(stats.top.map((t) => h("div", { class: "row" }, h("div", { class: "main" },
-      h("div", { class: "headline" }, h("span", null, t.direction), h("b", { class: "num" }, String(t.cnt))),
-      h("div", { class: "meter", style: `width:${(100 * t.cnt) / stats.top[0].cnt}%` }))))),
-  ];
-});
+const bars = (title, rows) => h("section", null, section(title), list(rows.map((t) => h("div", { class: "row" }, h("div", { class: "main" },
+  h("div", { class: "headline" }, h("span", null, t.name), h("b", { class: "num" }, String(t.cnt))),
+  h("div", { class: "meter", style: `width:${(100 * t.cnt) / rows[0].cnt}%` }))))));
 
-const appRows = (rows, replies) => list(rows.map((a) => h("button", { class: "row with-face", onclick: () => manageApp(a, replies) }, face(a.name),
-  h("div", { class: "main" }, h("div", { class: "title" }, a.name), h("div", { class: "sub" }, a.direction),
+const openApps = () => { filter.status = "wait"; filter.q = ""; go("apps"); };
+const deskHome = () => load("desk", "Bugun", loadDesk, ({ apps, stats }) => [
+  h("button", { class: "pane hero", onclick: openApps },
+    h("div", { class: "count num" }, String(stats.waiting)),
+    h("div", { class: "big" }, stats.waiting ? "ariza javob kutmoqda" : "Barcha arizalarga javob berilgan"),
+    stats.late > 0 && h("span", { class: "tag late" }, `${stats.late} tasi ${stats.late_after} soatdan oshgan`)),
+  h("div", { class: "duo four" }, [["bugun kelgan", stats.today], ["jami ariza", stats.total], ["o'rtacha javob, soat", stats.hours ?? "-"], ["ro'yxatdagi talaba", stats.students]]
+    .map(([label, n]) => h("div", { class: "pane tile stat" }, h("b", { class: "num" }, String(n)), h("span", { class: "soft" }, label)))),
+  apps.length > 0 && section("Eng uzoq kutayotganlar", link("Hammasi", openApps)),
+  apps.length > 0 && appRows(apps),
+  stats.top.length > 0 && h("div", { class: "columns" }, bars("Yo'nalishlar", stats.top), bars("Fakultetlar", stats.faculties)),
+]);
+
+const appRows = (rows) => list(rows.map((a) => h("button", { class: "row with-face app-row", onclick: () => manageApp(a) }, face(a.name),
+  h("div", { class: "main" }, h("div", { class: "title" }, a.name), h("div", { class: "sub" }, a.direction), h("div", { class: "sub cut wide" }, a.note),
     h("div", { class: "headline" }, tag(a.status), h("span", { class: "side num" }, when(a.created_at)))))));
 
-let filter = 0;
+const filter = { status: "wait", q: "", page: 0 };
 const FILTERS = [["Yangi", "wait"], ["Jarayonda", "work"], ["Hal qilingan", "done"]];
-const deskApps = () => load("apps", "Arizalar", () => api("applications"), (d) => {
-  const box = h("div");
-  const draw = (i) => {
-    filter = i;
-    const rows = d.items.filter((a) => kind(a.status) === FILTERS[i][1]);
-    box.replaceChildren(rows.length ? appRows(rows, d.replies) : empty("doc", "Bu yerda ariza yo'q", "Holati mos arizalar shu bo'limda ko'rinadi."));
+function deskApps() {
+  const box = h("div"), pick = h("div");
+  let turn = 0, timer;
+  const draw = async () => {
+    const mine = ++turn;
+    try {
+      const d = await api(`applications?status=${filter.status}&page=${filter.page}&q=${encodeURIComponent(filter.q)}`);
+      if (mine !== turn) return;
+      if (!d.items.length && filter.page) { filter.page = 0; return draw(); }
+      const total = d.counts[filter.status], move = (step) => () => { filter.page += step; draw(); window.scrollTo(0, 0); };
+      pick.replaceChildren(segments(FILTERS.map(([label, key]) => `${label} ${d.counts[key]}`), FILTERS.findIndex((f) => f[1] === filter.status),
+        (i) => { filter.status = FILTERS[i][1]; filter.page = 0; draw(); }));
+      box.replaceChildren(d.items.length ? appRows(d.items) : empty("doc", "Bu yerda ariza yo'q", filter.q ? "Qidiruvga mos ariza topilmadi." : "Holati mos arizalar shu bo'limda ko'rinadi."),
+        ...(total > d.size ? [h("div", { class: "pager" },
+          h("button", { class: "round", "aria-label": "Oldingi sahifa", disabled: !d.page, onclick: move(-1) }, icon("prev")),
+          h("span", { class: "soft num" }, `${d.page * d.size + 1}-${d.page * d.size + d.items.length} / ${total}`),
+          h("button", { class: "round", "aria-label": "Keyingi sahifa", disabled: (d.page + 1) * d.size >= total, onclick: move(1) }, icon("next")))] : []));
+    } catch (e) { if (mine === turn) toast(e.message, true); }
   };
-  draw(filter);
-  return [segments(FILTERS.map((f) => f[0]), filter, draw), box,
-    d.total > d.items.length && h("p", { class: "soft", style: "margin:12px 4px" }, `Oxirgi ${d.items.length} ta ko'rsatilgan, jami ${d.total}. To'liq ro'yxat CSV faylda.`),
-    d.total > 0 && h("div", { class: "stack gap" }, button("CSV faylni chatga olish", press(async () => { await api("export", {}); toast("CSV bot chatiga yuborildi."); }), "quiet"))];
-});
+  render("Arizalar", [
+    h("input", { class: "search", type: "search", value: filter.q, placeholder: "Ism, ID, kod yoki matn", "aria-label": "Qidirish", style: "margin-bottom:14px",
+      oninput: (e) => { clearTimeout(timer); timer = setTimeout(() => { filter.q = e.target.value.trim(); filter.page = 0; draw(); }, 250); } }),
+    pick, box,
+    h("div", { class: "stack gap" }, button("CSV faylni chatga olish", press(async () => { await api("export", {}); toast("CSV bot chatiga yuborildi."); }), "quiet")),
+  ]);
+  draw();
+}
 
-function manageApp(a, replies) {
-  const note = a.note && a.note !== "Yo'nalish: " + a.direction ? a.note : null;
+async function manageApp(a) {
+  const history = h("div", { class: "stack" }), quick = h("div", { class: "replies" });
+  const done = () => { dropSheet(); cache.delete("desk"); go(tab); toast("Javob talabaga yuborildi."); };
   sheet(a.code, h("div", { class: "stack" },
     h("div", { class: "pane row with-face" }, face(a.name),
       h("div", { class: "main" }, h("div", { class: "title" }, a.name), h("div", { class: "sub num" }, a.phone || "Telefon yo'q"),
         a.student_id && h("div", { class: "sub num" }, "ID " + a.student_id + (a.group ? ", " + a.group : ""))), a.phone && call(a.phone, a.name)),
-    h("div", { class: "pane note" }, h("b", null, a.direction), h("p", { class: "soft num" }, when(a.created_at)), tag(a.status),
-      a.reply && h("p", { class: "soft" }, "Oxirgi javob: " + plain(a.reply))),
-    note && h("div", { class: "pane note" }, note),
-    a.has_file && button("Biriktirilgan faylni chatga olish", press(async () => { await api(`applications/${a.id}/file`, {}); toast("Fayl bot chatiga yuborildi."); }), "quiet")),
+    h("div", { class: "pane note" }, h("b", null, a.direction), h("p", { class: "soft num" }, when(a.created_at)), tag(a.status)),
+    a.note && h("div", { class: "pane note" }, a.note),
+    a.has_file && button("Biriktirilgan faylni chatga olish", press(async () => { await api(`applications/${a.id}/file`, {}); toast("Fayl bot chatiga yuborildi."); }), "quiet"),
+    history),
     h("h2", null, "Talabaga javob"),
-    h("div", { class: "replies" }, Object.entries(replies).map(([key, label]) => button(plain(label), press(async () => {
-      await api(`applications/${a.id}/reply`, { key });
-      dropSheet();
-      cache.delete("desk");
-      cache.delete("apps");
-      go(tab);
-      toast("Javob talabaga yuborildi.");
-    }), key === "solved" ? "" : "quiet"))));
+    h("form", { class: "stack", onsubmit: formSubmit(async (data) => { await api(`applications/${a.id}/reply`, Object.fromEntries(data)); done(); }) },
+      field("Javob matni", h("textarea", { name: "text", required: true, maxlength: 2000 })),
+      field("Ariza holati", h("select", { name: "status" }, options({ work: "Ko‘rib chiqilmoqda", done: "Hal qilindi" }))),
+      h("button", { class: "btn", type: "submit" }, "Javobni yuborish")),
+    h("h2", null, "Tayyor javoblar"), quick);
+  try {
+    const d = await api("applications/" + a.id);
+    history.replaceChildren(...replyNotes(d.replies));
+    quick.replaceChildren(...Object.entries(d.quick).map(([key, label]) => button(label, press(async () => { await api(`applications/${a.id}/reply`, { key }); done(); }), "quiet")));
+  } catch (e) { toast(e.message, true); }
 }
 
-const deskNews = () => load("news", "E'lonlar", () => api("broadcasts"), (rows) => [rows.length
-  ? h("div", { class: "stack" }, rows.map((r) => h("div", { class: "pane note" },
-    h("div", { class: "headline" }, h("b", { class: "num" }, when(r.send_at)),
-      link("Bekor qilish", async (e) => {
-        const btn = e.currentTarget;
-        if (await ask("Bu e'lonni bekor qilasizmi?")) run(btn, async () => { await api(`broadcasts/${r.id}/cancel`, {}); go("news"); });
-      })),
-    h("p", { class: "soft" }, `${r.target}, ${r.repeat}`), h("p", { style: "margin-top:8px" }, r.text.slice(0, 200)))))
-  : empty("horn", "Rejalashtirilgan e'lon yo'q", "E'lonni hozir yuboring yoki vaqtini belgilab qo'ying.", button("E'lon yozish", newsForm))],
-  { action: h("button", { class: "round", "aria-label": "E'lon yozish", onclick: newsForm }, icon("plus")) });
+const SENT = { pending: ["wait", "Rejalashtirilgan"], sending: ["work", "Yuborilmoqda"], done: ["done", "Yuborildi"], interrupted: ["late", "To'xtab qolgan"] };
+const deskNews = () => load("news", "E'lonlar", () => api("broadcasts"), ({ targets, items }) => [items.length
+  ? h("div", { class: "stack" }, items.map((r) => {
+    const [cls, label] = SENT[r.status] || ["", r.status];
+    return h("div", { class: "pane note" },
+      h("div", { class: "headline" }, h("b", { class: "num" }, when(r.send_at)),
+        r.status === "pending" ? link("Bekor qilish", async (e) => {
+          const btn = e.currentTarget;
+          if (await ask("Bu e'lonni bekor qilasizmi?")) run(btn, async () => { await api(`broadcasts/${r.id}/cancel`, {}); go("news"); });
+        }) : null),
+      h("p", { class: "soft" }, `${r.target}, ${r.repeat}`), h("p", { style: "margin:8px 0" }, r.text.slice(0, 200)),
+      h("div", { class: "headline" }, h("span", { class: "tag " + cls }, label),
+        r.sent + r.failed > 0 && h("span", { class: "soft num" }, `${r.sent} ta yetdi, ${r.failed} ta yetmadi`)));
+  }))
+  : empty("horn", "Hali e'lon yo'q", "E'lonni hozir yuboring yoki vaqtini belgilab qo'ying.", button("E'lon yozish", () => newsForm(targets)))],
+  { action: h("button", { class: "round", "aria-label": "E'lon yozish", onclick: () => newsForm() }, icon("plus")) });
 
-function newsForm() {
-  let later = false;
+async function newsForm(known) {
+  let targets = known || cache.get("news")?.targets, later = false;
+  if (!targets) {
+    try { targets = (await api("broadcasts")).targets; } catch (e) { return toast(e.message, true); }
+  }
   const schedule = h("div", { class: "stack", hidden: true },
     field("Sana va vaqt (Toshkent)", h("input", { name: "send_at", type: "datetime-local" })),
     field("Takrorlash", h("select", { name: "repeat" }, options({ once: "Bir marta", daily: "Har kuni", weekly: "Har hafta" }))));
@@ -449,27 +488,53 @@ function newsForm() {
   sheet("Yangi e'lon", h("form", { class: "stack", onsubmit: formSubmit(async (data) => {
     if (!later) { data.delete("send_at"); data.delete("repeat"); }
     else if (!data.get("send_at")) throw new Error("Sana va vaqtni tanlang.");
-    const who = { all: "barcha foydalanuvchilarga", students: "talabalarga", teachers: "o'qituvchilarga", staff: "xodimlarga", coordinators: "koordinatorlarga" }[data.get("target")];
-    if (!await ask(later ? `E'lon ${who} rejalashtirilsinmi?` : `E'lon hozir ${who} yuborilsinmi?`)) return;
+    const who = targets[data.get("target")];
+    if (!await ask(later ? `E'lon rejalashtirilsinmi? Kimga: ${who}` : `E'lon hozir yuborilsinmi? Kimga: ${who}`)) return;
     await api("broadcasts", data);
     dropSheet();
     go("news");
-    toast(later ? "E'lon rejalashtirildi." : "Yuborilmoqda. Natija bot chatiga keladi.");
+    toast(later ? "E'lon rejalashtirildi." : "Navbatga qo'yildi. Natija shu yerda ko'rinadi.");
   }) },
+    field("Kimga", h("select", { name: "target" }, options(targets))),
     field("Matn", h("textarea", { name: "text", maxlength: 4096 })),
     filePicker("Rasm qo'shish, JPG yoki PNG", "image/jpeg,image/png"),
-    field("Kimga", h("select", { name: "target" }, options({ all: "Hamma foydalanuvchilar", students: "Faqat talabalar", teachers: "Faqat o'qituvchilar", staff: "Faqat xodimlar", coordinators: "Faqat koordinatorlar" }))),
     field("Tugma matni (ixtiyoriy)", h("input", { name: "btn_text", maxlength: 64 })),
     field("Tugma havolasi", h("input", { name: "btn_url", type: "url", placeholder: "https://" })),
     segments(["Hozir", "Keyinroq"], 0, (i) => { later = i === 1; schedule.hidden = !later; submit.textContent = later ? "Rejalashtirish" : "Hozir yuborish"; }),
     schedule, submit));
 }
 
+// ---------- savollar ----------
+function screenFaq(backTo) {
+  const canEdit = me.is_admin && !asStudent;
+  return load("faq", "Savollar", () => api("faq"), (rows) => [
+    rows.length ? h("div", { class: "stack" }, rows.map((f) => h("details", { class: "pane note faq" }, h("summary", null, f.question), h("p", null, f.answer),
+      canEdit && link("Tahrirlash", () => faqForm(f, backTo)))))
+      : empty("help", "Savollar hali qo'shilmagan", "Admin tez-tez so'raladigan savollarga javoblarni shu yerga yozadi."),
+    canEdit && h("div", { class: "stack gap" }, button("Savol qo'shish", () => faqForm(null, backTo))),
+  ], { backTo });
+}
+
+function faqForm(f, backTo) {
+  const saved = (text) => { dropSheet(); cache.delete("faq"); screenFaq(backTo); toast(text); };
+  sheet(f ? "Savolni tahrirlash" : "Yangi savol", h("form", { class: "stack", onsubmit: formSubmit(async (data) => {
+    await api("faq", { ...Object.fromEntries(data), id: f?.id });
+    saved("Savol saqlandi.");
+  }) },
+    field("Savol", h("input", { name: "question", required: true, minlength: 3, maxlength: 200, value: f?.question })),
+    field("Javob", h("textarea", { name: "answer", required: true, minlength: 3, maxlength: 2000 }, f?.answer || "")),
+    h("button", { class: "btn", type: "submit" }, "Saqlash"),
+    f && button("O'chirish", async (e) => {
+      const btn = e.currentTarget;
+      if (await ask("Savol o'chirilsinmi?")) run(btn, async () => { await api(`faq/${f.id}/delete`, {}); saved("Savol o'chirildi."); });
+    }, "quiet red")));
+}
+
 // ---------- kontakt va profil ----------
 function screenContacts(backTo) {
-  render("Kontaktlar", Object.entries(directory.faculties).flatMap(([key, name]) => [
+  render("Kontaktlar", byFaculty().flatMap(([name, people]) => [
     h("h2", null, name),
-    list(directory.staff.filter((s) => s.faculty === key).map((s) => h("div", { class: "row with-face" }, face(s.name),
+    list(people.map((s) => h("div", { class: "row with-face" }, face(s.name),
       h("div", { class: "main" }, h("div", { class: "title" }, s.name), h("div", { class: "sub" }, s.position),
         s.phone && h("div", { class: "sub num" }, s.phone), s.email && h("div", { class: "sub" }, s.email)),
       s.phone && call(s.phone, s.name)))),
@@ -477,30 +542,30 @@ function screenContacts(backTo) {
 }
 
 function screenProfile() {
-  const c = me.coordinator, s = me.staff;
-  const st = !c && !s && me.student;
-  const name = c?.name || s?.name || st?.name || me.name;
+  const p = me.person, st = me.student;
+  const name = p?.name || st?.name || me.name;
+  const roles = [me.is_super && "Super admin", ...(p?.roles || []), st && "Talaba"].filter(Boolean).join(", ");
   render("Profil", [
-    h("div", { class: "pane row with-face" }, face(name), h("div", { class: "main" }, h("div", { class: "title" }, name), h("div", { class: "sub" }, roleName()))),
+    h("div", { class: "pane row with-face" }, face(name), h("div", { class: "main" }, h("div", { class: "title" }, name), h("div", { class: "sub" }, roles))),
     st && list(...[["Talaba ID", st.student_id], ["Guruh", st.group], ["Fakultet", st.faculty], ["Telefon", me.phone]].filter((x) => x[1])
       .map(([k, v]) => h("div", { class: "row" }, h("div", { class: "main soft" }, k), h("b", { class: "num" }, v)))),
     h("div", { class: "stack gap" },
-      c?.linked && h("label", { class: "pane row" }, h("div", { class: "main" }, h("div", { class: "title" }, "Darsdaman"), h("div", { class: "sub" }, "Talabalarga javob kechikishi aytiladi")),
-        h("input", { class: "switch", type: "checkbox", checked: c.is_busy, onchange: (e) => {
+      p?.coordinator && h("label", { class: "pane row" }, h("div", { class: "main" }, h("div", { class: "title" }, "Darsdaman"), h("div", { class: "sub" }, "Talabalarga javob kechikishi aytiladi")),
+        h("input", { class: "switch", type: "checkbox", checked: p.is_busy, onchange: (e) => {
           const box = e.target, busy = box.checked;
-          run(box, async () => { try { await api("busy", { busy }); c.is_busy = busy; tick(); } catch (err) { box.checked = !busy; throw err; } });
+          run(box, async () => { try { await api("busy", { busy }); p.is_busy = busy; tick(); } catch (err) { box.checked = !busy; throw err; } });
         } })),
       isWork() && button("Kontaktlar", () => screenContacts(() => go("profile")), "quiet"),
-      (c || s) && button(asStudent ? "Ish rejimiga qaytish" : "Talaba sifatida ko'rish", () => { asStudent = !asStudent; go(tabs()[0]); }, "quiet"),
-      (c?.linked || s) && button("Hisobdan chiqish", async (e) => {
+      isWork() && button("Savol va javoblar", () => screenFaq(() => go("profile")), "quiet"),
+      (me.desk || me.staff) && button(asStudent ? "Ish rejimiga qaytish" : "Talaba sifatida ko'rish", () => { asStudent = !asStudent; go(tabs()[0]); }, "quiet"),
+      p && button("Xodim hisobidan chiqish", async (e) => {
         const btn = e.currentTarget;
-        if (await ask("Hisobdan chiqasizmi? Qayta kirish uchun shaxsiy kod kerak bo'ladi.")) run(btn, async () => { await api("logout", {}); asStudent = false; cache.clear(); await boot(); });
-      }, "quiet red")),
-    ...(!c && !s ? codeForm() : []),
+        if (await ask("Hisobdan chiqasizmi? Qayta kirish uchun yangi shaxsiy kod kerak bo'ladi.")) run(btn, async () => { await api("logout", {}); asStudent = false; cache.clear(); await boot(); });
+      }, "quiet red"),
+      !tg?.initData && button("Brauzerdan chiqish", press(async () => { await fetch("auth/exit", { method: "POST" }); location.reload(); }), "quiet red")),
+    ...(!p ? codeForm() : []),
   ]);
 }
-
-const roleName = () => (me.is_super ? "Super admin" : me.coordinator?.direction || me.staff?.position || "Talaba");
 
 function codeForm() {
   return [section("O'qituvchi, xodim va koordinatorlar"),
@@ -526,12 +591,15 @@ function sharePhone(btn) {
 
 function screenRegister() {
   dock.replaceChildren();
+  if (!tg?.initData) {
+    return render("Avval ro'yxatdan o'ting", [empty("phone", "Botni telefonda oching", "Ro'yxatdan o'tish Telegram ichida, bir marta bajariladi. Keyin shu sahifani yangilang."), ...codeForm()]);
+  }
   if (me.registration === "pending") {
     render("Tekshirilmoqda", [empty("shield", "So'rovingiz super adminda", "Tasdiqlangach bot xabar yuboradi va portal ochiladi.", button("Holatni yangilash", press(boot))), ...codeForm()]);
     poll = setInterval(async () => {
       if (document.hidden) return;
       const next = await api("me").catch(() => null);
-      if (next && (next.student || next.registration !== "pending")) boot();
+      if (next && (next.registered || next.registration !== "pending")) boot();
     }, 10000);
     return;
   }
@@ -565,7 +633,8 @@ const adminHome = () => load("admin", "Boshqaruv", () => api("admin/overview"), 
   section("Bo'limlar"),
   list([
     ["Talabalar bazasi", `${d.registered} / ${d.students} ro'yxatdan o'tgan`, screenStudents, "doc"],
-    ["Xodimlar va rollar", `${d.people} faol hisob`, screenPeople, "people"],
+    ["Xodimlar va rollar", `${d.linked} / ${d.people} kirgan`, screenPeople, "people"],
+    ["Savol va javoblar", "Talabalar ariza yozishdan oldin ko'radi", () => screenFaq(() => go("admin")), "help"],
     ["Harakatlar jurnali", "Kim nimani o'zgartirgan", screenLog, "shield"],
   ].map(([title, sub, open, ic]) => h("button", { class: "row with-face", onclick: () => open() }, h("span", { class: "face" }, icon(ic)),
     h("div", { class: "main" }, h("div", { class: "title" }, title), h("div", { class: "sub num" }, sub)), icon("next")))),
@@ -599,7 +668,7 @@ function screenStudents(q = "") {
     } catch (e) { toast(e.message, true); }
   };
   render("Talabalar", [
-    h("div", { class: "replies", style: "margin-bottom:14px" }, button("CSV yuklash", importSheet), button("Qo'shish", () => studentForm(), "quiet")),
+    h("div", { class: "replies", style: "margin-bottom:14px" }, button("CSV yuklash", importStudents), button("Qo'shish", () => studentForm(), "quiet")),
     h("input", { class: "search", type: "search", value: q, placeholder: "ID, ism, guruh yoki telefon", "aria-label": "Qidirish", style: "margin-bottom:14px",
       oninput: (e) => { clearTimeout(timer); timer = setTimeout(() => find(e.target.value), 250); } }),
     box,
@@ -620,6 +689,12 @@ function studentSheet(s) {
       : button("Bazadan o'chirish", act("delete", "Talaba bazadan butunlay o'chirilsinmi?", "Talaba o'chirildi."), "quiet red")));
 }
 
+const facultyField = (value, any = "Ko'rsatilmagan") => {
+  const select = h("select", { name: "faculty" }, options({ "": any, ...directory.faculties }));
+  select.value = Object.entries(directory.faculties).find(([, name]) => name === value)?.[0] || "";
+  return field("Fakultet", select);
+};
+
 function studentForm(s) {
   const input = (name, extra) => h("input", { name, value: s?.[name] || "", maxlength: 100, autocomplete: "off", ...extra });
   sheet(s ? "Tahrirlash" : "Yangi talaba", h("form", { class: "stack", onsubmit: formSubmit(async (data) => {
@@ -627,87 +702,102 @@ function studentForm(s) {
     dropSheet(); screenStudents(); toast("Talaba saqlandi.");
   }) },
     field("Talaba ID", input("student_id", { required: true, readonly: Boolean(s) })), field("Ism va familiya", input("full_name", { required: true, minlength: 3 })),
-    field("Telefon (avtomatik tasdiqlash uchun)", input("phone", { type: "tel" })), field("Guruh", input("group_name")), field("Fakultet", input("faculty")),
+    field("Telefon (avtomatik tasdiqlash uchun)", input("phone", { type: "tel" })), field("Guruh", input("group_name")), facultyField(s?.faculty),
     h("button", { class: "btn", type: "submit" }, "Saqlash")));
 }
 
-function importSheet() {
+const importStudents = () => importSheet("students", "student_id va full_name shart. phone, group va faculty ixtiyoriy. Mavjud ID lar yangilanadi.", () => screenStudents());
+const importPeople = () => importSheet("people", "full_name va role shart. direction (koordinator uchun), faculty, phone va email ixtiyoriy.", () => { cache.delete("people"); screenPeople(); });
+
+function importSheet(kind, columns, refresh) {
   sheet("CSV yuklash", h("form", { class: "stack", onsubmit: formSubmit(async (data) => {
     if (!data.get("file")?.size) throw new Error("CSV faylni tanlang.");
-    const r = await api("admin/students/import", data);
-    screenStudents();
-    sheet("Yuklandi", list(...[["Yangi", r.added], ["Yangilangan", r.updated], ["O'tkazib yuborilgan", r.skipped]].map(([k, v]) =>
+    const r = await api(`admin/${kind}/import`, data);
+    refresh();
+    sheet("Yuklandi", list(...[["Yangi", r.added], [kind === "students" ? "Yangilangan" : "Allaqachon bor", r.updated], ["O'tkazib yuborilgan", r.skipped]].map(([k, v]) =>
       h("div", { class: "row" }, h("div", { class: "main" }, k), h("b", { class: "num" }, String(v))))),
       r.bad_rows.length > 0 && h("p", { class: "soft", style: "margin:14px 4px" }, "Xato qatorlar: " + r.bad_rows.join(", ")));
   }) },
-    h("div", { class: "pane note" }, h("b", null, "Ustunlar"), h("p", { class: "soft" }, "student_id va full_name shart. phone, group va faculty ixtiyoriy.\nExcelda «CSV UTF-8» formatida saqlang. Mavjud ID lar yangilanadi, hech kim o'chirilmaydi.")),
+    h("div", { class: "pane note" }, h("b", null, "Ustunlar"), h("p", { class: "soft" }, columns + "\nExcelda «CSV UTF-8» formatida saqlang. Hech kim o'chirilmaydi.")),
     filePicker("CSV faylni tanlash", ".csv,text/csv"),
     h("button", { class: "btn", type: "submit" }, "Yuklash")));
 }
 
-let people = 0;
+const PEOPLE = [["Hammasi", () => true], ["Kirgan", (p) => p.linked], ["Kirmagan", (p) => p.active && !p.linked]];
+let group = 0;
 const screenPeople = () => load("people", "Xodimlar va rollar", () => api("admin/people"), (d) => {
-  const groups = [["Koordinator", (p) => p.kind === "coordinator"], ["O'qituvchi", (p) => p.position === "teacher"], ["Xodim", (p) => p.kind === "staff" && p.position !== "teacher"]];
   const box = h("div");
-  const draw = (i) => {
-    people = i;
-    const rows = d.items.filter(groups[i][1]);
-    box.replaceChildren(rows.length ? list(rows.map((p) => h("button", { class: "row with-face", onclick: () => personSheet(p) }, face(p.name),
-      h("div", { class: "main" }, h("div", { class: "title" }, p.name), h("div", { class: "sub" }, p.title + (p.is_admin ? ", admin" : "")),
-        h("span", { class: "tag " + (!p.active ? "" : p.linked ? "done" : "wait") }, !p.active ? "Bloklangan" : p.linked ? "Kirgan" : "Hali kirmagan")), icon("next"))))
-      : empty("people", "Hali hech kim yo'q", "Qo'shilgan odamga shaxsiy kod beriladi.", button("Qo'shish", () => personForm(d.positions))));
+  let text = "";
+  const draw = (i = group) => {
+    group = i;
+    const rows = d.items.filter((p) => PEOPLE[i][1](p) && (p.name + " " + p.roles.map((r) => r.title).join(" ")).toLowerCase().includes(text));
+    box.replaceChildren(rows.length ? list(rows.map((p) => h("button", { class: "row with-face", onclick: () => personSheet(p, d.roles) }, face(p.name),
+      h("div", { class: "main" }, h("div", { class: "title" }, p.name), h("div", { class: "sub" }, p.roles.map((r) => r.title).join(", ") || "Rol berilmagan"),
+        h("span", { class: "tag " + (!p.active ? "" : p.linked ? "done" : "wait") }, !p.active ? "Bloklangan" : p.linked ? "Kirgan" : p.code_until ? "Kod berilgan" : "Kod kerak")), icon("next"))))
+      : empty("people", "Hech kim topilmadi", "Qo'shilgan odamga shaxsiy kod beriladi."));
   };
-  draw(people);
-  return [segments(groups.map((g) => g[0]), people, draw), box, h("div", { class: "stack gap" }, button("Yangi odam qo'shish", () => personForm(d.positions)))];
+  draw();
+  return [
+    h("div", { class: "replies", style: "margin-bottom:14px" }, button("Qo'shish", () => personForm(d.roles)), button("CSV yuklash", importPeople, "quiet")),
+    h("input", { class: "search", type: "search", placeholder: "Ism yoki rol", "aria-label": "Qidirish", style: "margin-bottom:14px", oninput: (e) => { text = e.target.value.trim().toLowerCase(); draw(); } }),
+    segments(PEOPLE.map((g) => g[0]), group, draw), box];
 }, toAdmin);
 
-function codeSheet(name, code) {
+function codeSheet(name, r) {
   sheet("Shaxsiy kod", h("div", { class: "stack" },
-    h("div", { class: "pane hero" }, h("div", { class: "soft" }, name), h("div", { class: "big num", style: "user-select:all" }, code)),
-    h("p", { class: "soft" }, "Bu parol kabi. Faqat egasiga shaxsiy xabarda yuboring."),
+    h("div", { class: "pane hero" }, h("div", { class: "soft" }, name), h("div", { class: "big num", style: "user-select:all" }, r.code)),
+    h("p", { class: "soft" }, `Kod faqat hozir ko'rinadi, bir marta ishlaydi va ${r.days} kun amal qiladi. Uni egasiga shaxsiy xabarda yuboring.`),
     button("Nusxalash", press(async () => {
-      try { await navigator.clipboard.writeText(code); } catch { throw new Error("Nusxalab bo'lmadi. Kodni bosib turib belgilang."); }
+      try { await navigator.clipboard.writeText(r.code); } catch { throw new Error("Nusxalab bo'lmadi. Kodni bosib turib belgilang."); }
       toast("Kod nusxalandi.");
     }))));
 }
 
-function personSheet(p) {
-  const path = `admin/people/${p.kind}/${p.id}/`;
-  const refresh = () => { cache.delete("people"); screenPeople(); };
-  const change = (action, value, question, done) => async (e) => {
+const peopleChanged = async () => { cache.delete("people"); directory = await api("directory"); screenPeople(); };
+
+function personSheet(p, roles) {
+  const change = (path, data, question, done) => async (e) => {
     const btn = e.currentTarget;
-    if (await ask(question)) run(btn, async () => { await api(path + action, { value }); dropSheet(); refresh(); toast(done); });
+    if (await ask(question)) run(btn, async () => { await api(path, data); dropSheet(); await peopleChanged(); toast(done); });
   };
   sheet(p.name, h("div", { class: "stack" },
-    h("div", { class: "pane note" }, h("b", null, p.title), h("p", { class: "soft" }, p.linked ? "Telegram akkaunti bog'langan" : "Hali kod bilan kirmagan")),
-    p.active && button("Kodni ko'rsatish", () => codeSheet(p.name, p.code)),
+    h("div", { class: "pane note" }, h("p", null, p.linked ? "Telegram akkaunti bog'langan" : "Hali kirmagan"),
+      p.code_until && h("p", { class: "soft num" }, "Kod muddati: " + when(p.code_until))),
+    p.roles.length > 0 && list(p.roles.map((r) => h("div", { class: "row" }, h("div", { class: "main" }, r.title),
+      link("Olish", change(`admin/roles/${r.id}/delete`, {}, `«${r.title}» roli olinsinmi?`, "Rol olindi."))))),
+    p.active && button("Rol qo'shish", () => roleForm(p, roles), "quiet"),
     p.active && button("Yangi kod berish", async (e) => {
       const btn = e.currentTarget;
-      if (await ask("Yangi kod berilsinmi? Eski kod va bog'langan akkaunt ishlamay qoladi.")) run(btn, async () => { const r = await api(path + "code", {}); refresh(); codeSheet(p.name, r.code); });
-    }, "quiet"),
-    p.active && p.kind === "coordinator" && (p.is_admin
-      ? button("Admin huquqini olish", change("admin", false, "Admin huquqi olinsinmi?", "Admin huquqi olindi."), "quiet")
-      : button("Admin qilish", change("admin", true, "Admin barcha arizalarni ko'radi. Davom etasizmi?", "Admin huquqi berildi."), "quiet")),
-    p.active ? button("Bloklash", change("active", false, "Bloklansinmi? Bu odam darhol tizimdan chiqadi.", "Bloklandi."), "quiet red")
-      : button("Blokdan chiqarish", change("active", true, "Blokdan chiqarilsinmi?", "Blokdan chiqarildi."))));
+      if (await ask("Yangi kod berilsinmi? Eski kod va bog'langan akkaunt ishlamay qoladi.")) run(btn, async () => { const r = await api(`admin/people/${p.id}/code`, {}); await peopleChanged(); codeSheet(p.name, r); });
+    }),
+    p.active ? button("Bloklash", change(`admin/people/${p.id}/active`, { value: false }, "Bloklansinmi? Bu odam darhol tizimdan chiqadi.", "Bloklandi."), "quiet red")
+      : button("Blokdan chiqarish", change(`admin/people/${p.id}/active`, { value: true }, "Blokdan chiqarilsinmi?", "Blokdan chiqarildi."))));
 }
 
-function personForm(positions) {
-  const direction = field("Yo'nalish", h("input", { name: "direction", maxlength: 100 }));
-  const work = h("div", { class: "stack" }, field("Fakultet", h("select", { name: "faculty" }, options(directory.faculties))),
-    field("Telefon (ixtiyoriy)", h("input", { name: "phone", type: "tel", maxlength: 30 })), field("Email (ixtiyoriy)", h("input", { name: "email", type: "email", maxlength: 100 })));
+function roleFields(roles) {
+  const direction = field("Yo'nalish", h("input", { name: "direction", maxlength: 100, placeholder: "Masalan: Sport" }));
   direction.hidden = true;
+  const hint = h("p", { class: "soft", hidden: true }, "Admin arizalarni ko'radi va e'lon yuboradi. Fakultet tanlansa, faqat o'sha fakultet bo'yicha.");
+  return [field("Rol", h("select", { name: "role", onchange: (e) => { direction.hidden = e.target.value !== "coordinator"; hint.hidden = e.target.value !== "admin"; } }, options(roles))),
+    hint, direction, facultyField("", "Umumiy")];
+}
+
+function roleForm(p, roles) {
+  sheet("Rol qo'shish", h("form", { class: "stack", onsubmit: formSubmit(async (data) => {
+    await api(`admin/people/${p.id}/roles`, Object.fromEntries(data));
+    dropSheet(); await peopleChanged(); toast("Rol berildi.");
+  }) }, h("p", { class: "soft" }, p.name), ...roleFields(roles), h("button", { class: "btn", type: "submit" }, "Rol berish")));
+}
+
+function personForm(roles) {
   sheet("Yangi odam", h("form", { class: "stack", onsubmit: formSubmit(async (data) => {
     const r = await api("admin/people", Object.fromEntries(data));
-    cache.delete("people");
-    directory = await api("directory");
-    screenPeople();
-    codeSheet(data.get("name"), r.code);
+    await peopleChanged();
+    codeSheet(data.get("full_name"), r);
   }) },
-    field("Rol", h("select", { name: "role", onchange: (e) => { const c = e.target.value === "coordinator"; direction.hidden = !c; work.hidden = c; } },
-      options({ ...positions, coordinator: "Koordinator" }))),
-    field("Ism va familiya", h("input", { name: "name", required: true, minlength: 3, maxlength: 100, autocomplete: "off" })),
-    direction, work, h("button", { class: "btn", type: "submit" }, "Qo'shish va kod olish")));
+    field("Ism va familiya", h("input", { name: "full_name", required: true, minlength: 3, maxlength: 100, autocomplete: "off" })), ...roleFields(roles),
+    field("Telefon (ixtiyoriy)", h("input", { name: "phone", type: "tel", maxlength: 30 })), field("Email (ixtiyoriy)", h("input", { name: "email", type: "email", maxlength: 100 })),
+    h("button", { class: "btn", type: "submit" }, "Qo'shish va kod olish")));
 }
 
 const screenLog = () => load("log", "Jurnal", () => api("admin/log"), (rows) => [rows.length
@@ -728,16 +818,16 @@ const TABS = {
 };
 function tabs() {
   if (!isWork()) return ["home", "mine", "tickets", "profile"];
-  return [...(me.coordinator ? ["desk", "apps", "news"] : []), ...(me.staff ? ["staff"] : []), ...(me.is_super ? ["admin"] : []), "profile"];
+  return [...(me.desk ? ["desk", "apps", "news"] : []), ...(me.staff ? ["staff"] : []), ...(me.is_super ? ["admin"] : []), "profile"];
 }
 function setTab(name) {
   tab = name;
   const keys = tabs(), i = keys.indexOf(name);
   let bar = dock.querySelector(".tabs");
-  if (!bar || bar.dataset.keys !== keys.join()) {
+  if (!bar || bar.dataset.keys !== keys.join() || dock.querySelector(".composer")) {
     bar = h("nav", { class: "tabs glass", style: `--n:${keys.length}`, "data-keys": keys.join() }, keys.map((k) =>
       h("button", { onclick: () => { tick(); go(k); } }, icon(TABS[k][1]), TABS[k][0])));
-    const add = !isWork() ? ["Ariza topshirish", pickCoordinator] : me.coordinator && !me.is_super ? ["E'lon yozish", newsForm] : null;
+    const add = !isWork() ? ["Ariza topshirish", pickCoordinator] : me.desk && !me.is_super ? ["E'lon yozish", () => newsForm()] : null;
     dock.replaceChildren(bar, ...(add ? [h("button", { class: "plus glass", "aria-label": add[0], onclick: add[1] }, icon("plus"))] : []));
   }
   bar.style.setProperty("--i", i);
@@ -754,14 +844,28 @@ function theme() {
   if (has("6.1")) tg.setBackgroundColor(wall);
 }
 
+// Kompyuter brauzeri: Telegramning rasmiy kirish tugmasi, parol saqlanmaydi
+async function screenSignIn() {
+  dock.replaceChildren();
+  const place = h("div", { class: "signin" });
+  render("ATMU boshqaruv paneli", [h("div", { class: "pane empty" }, icon("shield"), h("b", null, "Telegram orqali kiring"),
+    h("p", { class: "soft" }, "Huquqlaringiz botdagi bilan bir xil. Talabalar botdagi ilovadan foydalangani qulay."), place)]);
+  try {
+    const { bot } = await (await fetch("login-info")).json();
+    place.append(h("script", { src: "https://telegram.org/js/telegram-widget.js?22", "data-telegram-login": bot, "data-size": "large", "data-radius": "20",
+      "data-auth-url": new URL("auth/telegram", location.href).href }));
+  } catch { place.append("Kirish tugmasi yuklanmadi. Sahifani yangilang."); }
+}
+
 async function boot() {
   try {
     me = await api("me");
-    if (!me.student && !me.coordinator && !me.staff) return screenRegister();
+    if (!me.registered) return screenRegister();
     directory = await api("directory");
     dock.replaceChildren();
     go(tabs()[0]);
   } catch (e) {
+    if (e.status === 401 && !tg?.initData) return screenSignIn();
     render("ATMU portali", [empty("close", "Ilova ochilmadi", e.message, button("Qayta urinish", boot))]);
   }
 }
